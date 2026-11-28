@@ -2,14 +2,19 @@ package tls
 
 import "std/testing"
 
-driver func TestOpenSSLInit(t *testing.T) {
-	m := TLSClientMethod()
+func TestOpenSSLInit(t *testing.T) with Div {
+	var m u64 = 0
+	var ctx u64 = 0
+	var ok i32 = 0
+	unsafe {
+		m = TLSClientMethod()
+		ctx = SSLCtxNew(m)
+		ok = SSLCtxSetDefaultVerifyPaths(ctx)
+		SSLCtxFree(ctx)
+	}
 	t.Assert(m != 0, "TLS_client_method should return non-null")
-	ctx := SSLCtxNew(m)
 	t.Assert(ctx != 0, "SSL_CTX_new should succeed")
-	ok := SSLCtxSetDefaultVerifyPaths(ctx)
 	t.Assert(ok == 1, "SSL_CTX_set_default_verify_paths should succeed")
-	SSLCtxFree(ctx)
 }
 
 func TestHtons(t *testing.T) {

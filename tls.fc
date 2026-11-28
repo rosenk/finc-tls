@@ -22,25 +22,25 @@ type SockAddrIn struct {
 }
 
 // POSIX socket FFI (libc)
-extern "socket" driver func cSocket(domain i32, typ i32, proto i32) i32
-extern "connect" driver func cConnect(fd i32, addr const *SockAddrIn, addrLen u32) i32
-extern "close" driver func cClose(fd i32) i32
+extern "socket" func cSocket(domain i32, typ i32, proto i32) i32
+extern "connect" func cConnect(fd i32, addr const *SockAddrIn, addrLen u32) i32
+extern "close" func cClose(fd i32) i32
 
 // OpenSSL 3 FFI (libssl + libcrypto)
-extern "TLS_client_method" driver func TLSClientMethod() u64
-extern "SSL_CTX_new" driver func SSLCtxNew(method u64) u64
-extern "SSL_CTX_free" driver func SSLCtxFree(ctx u64)
-extern "SSL_CTX_set_default_verify_paths" driver func SSLCtxSetDefaultVerifyPaths(ctx u64) i32
-extern "SSL_CTX_set_verify" driver func SSLCtxSetVerify(ctx u64, mode i32, cb u64)
-extern "SSL_new" driver func SSLNew(ctx u64) u64
-extern "SSL_free" driver func SSLFree(ssl u64)
-extern "SSL_set_fd" driver func SSLSetFd(ssl u64, fd i32) i32
-extern "SSL_ctrl" driver func SSLCtrl(ssl u64, cmd i32, larg i64, parg u64) i64
-extern "SSL_set1_host" driver func SSLSet1Host(ssl u64, hostname u64) i32
-extern "SSL_connect" driver func SSLConnect(ssl u64) i32
-extern "SSL_read" driver func SSLRead(ssl u64, buf u64, num i32) i32
-extern "SSL_write" driver func SSLWrite(ssl u64, buf u64, num i32) i32
-extern "SSL_shutdown" driver func SSLShutdown(ssl u64) i32
+extern "TLS_client_method" func TLSClientMethod() u64
+extern "SSL_CTX_new" func SSLCtxNew(method u64) u64
+extern "SSL_CTX_free" func SSLCtxFree(ctx u64)
+extern "SSL_CTX_set_default_verify_paths" func SSLCtxSetDefaultVerifyPaths(ctx u64) i32
+extern "SSL_CTX_set_verify" func SSLCtxSetVerify(ctx u64, mode i32, cb u64)
+extern "SSL_new" func SSLNew(ctx u64) u64
+extern "SSL_free" func SSLFree(ssl u64)
+extern "SSL_set_fd" func SSLSetFd(ssl u64, fd i32) i32
+extern "SSL_ctrl" func SSLCtrl(ssl u64, cmd i32, larg i64, parg u64) i64
+extern "SSL_set1_host" func SSLSet1Host(ssl u64, hostname u64) i32
+extern "SSL_connect" func SSLConnect(ssl u64) i32
+extern "SSL_read" func SSLRead(ssl u64, buf u64, num i32) i32
+extern "SSL_write" func SSLWrite(ssl u64, buf u64, num i32) i32
+extern "SSL_shutdown" func SSLShutdown(ssl u64) i32
 
 // Conn represents an active TLS client connection (zero GC).
 type Conn struct {
@@ -55,43 +55,17 @@ func htons(v u16) u16 {
 
 // Dial resolves host via std/net/dns, opens a TCP socket, and completes a
 // verified TLS 1.3 handshake with SNI and system CA certificate checking.
-driver func Dial(net Net, fs FS, host string, port u16) (Conn, error) {
+func Dial(net Net, fs FS, host string, port u16) (Conn, error) with Div {
 	var zero Conn
 	ip := dns.ResolveIPv4(net, fs, host)?
 
-	fd := cSocket(AF_INET, SOCK_STREAM, 0)
-	if fd < 0 {
-		return zero, ErrIO
-	}
-
+	var fd i32 = -1
+	var sslCtx u64 = 0
+	var ssl u64 = 0
 	sa := SockAddrIn{
 		Family: u16(AF_INET),
 		PortBE: htons(port),
 		Addr:   ip.Octets,
-	}
-	if cConnect(fd, &sa, 16) != 0 {
-		_ = cClose(fd)
-		return zero, ErrIO
-	}
-
-	method := TLSClientMethod()
-	if method == 0 {
-		_ = cClose(fd)
-		return zero, ErrIO
-	}
-	sslCtx := SSLCtxNew(method)
-	if sslCtx == 0 {
-		_ = cClose(fd)
-		return zero, ErrIO
-	}
-	_ = SSLCtxSetDefaultVerifyPaths(sslCtx)
-	SSLCtxSetVerify(sslCtx, SSL_VERIFY_PEER, 0)
-
-	ssl := SSLNew(sslCtx)
-	if ssl == 0 {
-		SSLCtxFree(sslCtx)
-		_ = cClose(fd)
-		return zero, ErrIO
 	}
 
 	// Copy NUL-terminated host into stack buffer for SNI + X.509 hostname verification
@@ -99,51 +73,84 @@ driver func Dial(net Net, fs FS, host string, port u16) (Conn, error) {
 	hv := strView(host)
 	hl := len(hv)
 	if hl >= len(hbuf) {
-		SSLFree(ssl)
-		SSLCtxFree(sslCtx)
-		_ = cClose(fd)
 		return zero, ErrIO
 	}
 	for i := usize(0); i < hl; i++ {
 		hbuf[i] = hv[i]
 	}
 	hbuf[hl] = 0
-	hostPtr := ptrAddr(&hbuf[0])
 
-	_ = SSLCtrl(ssl, SSL_CTRL_SET_TLSEXT_HOSTNAME, TLSEXT_NAMETYPE_HOST_NAME, hostPtr)
-	_ = SSLSet1Host(ssl, hostPtr)
-	if SSLSetFd(ssl, fd) != 1 || SSLConnect(ssl) != 1 {
-		SSLFree(ssl)
-		SSLCtxFree(sslCtx)
-		_ = cClose(fd)
-		return zero, ErrIO
+	unsafe {
+		fd = cSocket(AF_INET, SOCK_STREAM, 0)
+		if fd < 0 {
+			return zero, ErrIO
+		}
+		if cConnect(fd, &sa, 16) != 0 {
+			_ = cClose(fd)
+			return zero, ErrIO
+		}
+		method := TLSClientMethod()
+		if method == 0 {
+			_ = cClose(fd)
+			return zero, ErrIO
+		}
+		sslCtx = SSLCtxNew(method)
+		if sslCtx == 0 {
+			_ = cClose(fd)
+			return zero, ErrIO
+		}
+		_ = SSLCtxSetDefaultVerifyPaths(sslCtx)
+		SSLCtxSetVerify(sslCtx, SSL_VERIFY_PEER, 0)
+
+		ssl = SSLNew(sslCtx)
+		if ssl == 0 {
+			SSLCtxFree(sslCtx)
+			_ = cClose(fd)
+			return zero, ErrIO
+		}
+
+		hostPtr := ptrAddr(&hbuf[0])
+		_ = SSLCtrl(ssl, SSL_CTRL_SET_TLSEXT_HOSTNAME, TLSEXT_NAMETYPE_HOST_NAME, hostPtr)
+		_ = SSLSet1Host(ssl, hostPtr)
+		if SSLSetFd(ssl, fd) != 1 || SSLConnect(ssl) != 1 {
+			SSLFree(ssl)
+			SSLCtxFree(sslCtx)
+			_ = cClose(fd)
+			return zero, ErrIO
+		}
 	}
 
 	return Conn{fd: fd, ctx: sslCtx, ssl: ssl}, nil
 }
 
-driver func (c *Conn) Write(data const []byte) (usize, error) {
+func (c *Conn) Write(data const []byte) (usize, error) with Div {
 	if c.ssl == 0 {
 		return 0, ErrClosed
 	}
 	if len(data) == 0 {
 		return 0, nil
 	}
-	n := SSLWrite(c.ssl, slicePtr(data), i32(len(data)))
+	var n i32 = 0
+	unsafe {
+		n = SSLWrite(c.ssl, slicePtr(data), i32(len(data)))
+	}
 	if n <= 0 {
 		return 0, ErrIO
 	}
 	return usize(n), nil
 }
 
-driver func (c *Conn) Read(dst []byte) (usize, error) {
+func (c *Conn) Read(dst []byte) (usize, error) with Div {
 	if c.ssl == 0 {
 		return 0, ErrClosed
 	}
 	if len(dst) == 0 {
 		return 0, nil
 	}
-	n := SSLRead(c.ssl, slicePtr(dst), i32(len(dst)))
+	var n i32 = 0
+	unsafe {
+		n = SSLRead(c.ssl, slicePtr(dst), i32(len(dst)))
+	}
 	if n == 0 {
 		return 0, ErrEOF
 	}
@@ -153,33 +160,35 @@ driver func (c *Conn) Read(dst []byte) (usize, error) {
 	return usize(n), nil
 }
 
-driver func (c *Conn) Close() {
-	if c.ssl != 0 {
-		_ = SSLShutdown(c.ssl)
-		SSLFree(c.ssl)
-		c.ssl = 0
-	}
-	if c.ctx != 0 {
-		SSLCtxFree(c.ctx)
-		c.ctx = 0
-	}
-	if c.fd >= 0 {
-		_ = cClose(c.fd)
-		c.fd = -1
+func (c *Conn) Close() with Div {
+	unsafe {
+		if c.ssl != 0 {
+			_ = SSLShutdown(c.ssl)
+			SSLFree(c.ssl)
+			c.ssl = 0
+		}
+		if c.ctx != 0 {
+			SSLCtxFree(c.ctx)
+			c.ctx = 0
+		}
+		if c.fd >= 0 {
+			_ = cClose(c.fd)
+			c.fd = -1
+		}
 	}
 }
 
 // HTTPSGet performs an HTTP/1.1 GET over TLS 1.3 (port 443) and reads up to len(dst) bytes.
-driver func HTTPSGet(net Net, fs FS, host string, path string, dst []byte) (usize, error) {
+func HTTPSGet(net Net, fs FS, host string, path string, dst []byte) (usize, error) with Div {
 	conn := Dial(net, fs, host, 443)?
 	defer conn.Close()
 
 	var req [1024]byte
-	rn := formatTo(req[:], "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nUser-Agent: finc-tls/0.2\r\n\r\n", path, host)
+	rn := formatTo(req[:], "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nUser-Agent: finc-tls/0.3\r\n\r\n", path, host)
 	_ = conn.Write(req[:rn])?
 
 	total := usize(0)
-	driver for total < len(dst) {
+	for total < len(dst) {
 		n, err := conn.Read(dst[total:])
 		if n > 0 {
 			total += n
