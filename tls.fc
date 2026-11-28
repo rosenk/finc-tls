@@ -55,9 +55,9 @@ func htons(v u16) u16 {
 
 // Dial resolves host via std/net/dns, opens a TCP socket, and completes a
 // verified TLS 1.3 handshake with SNI and system CA certificate checking.
-driver func Dial(ctx Context, net Net, fs FS, host string, port u16) (Conn, error) {
+driver func Dial(net Net, fs FS, host string, port u16) (Conn, error) {
 	var zero Conn
-	ip := dns.ResolveIPv4(ctx, net, fs, host)?
+	ip := dns.ResolveIPv4(net, fs, host)?
 
 	fd := cSocket(AF_INET, SOCK_STREAM, 0)
 	if fd < 0 {
@@ -170,12 +170,12 @@ driver func (c *Conn) Close() {
 }
 
 // HTTPSGet performs an HTTP/1.1 GET over TLS 1.3 (port 443) and reads up to len(dst) bytes.
-driver func HTTPSGet(ctx Context, net Net, fs FS, host string, path string, dst []byte) (usize, error) {
-	conn := Dial(ctx, net, fs, host, 443)?
+driver func HTTPSGet(net Net, fs FS, host string, path string, dst []byte) (usize, error) {
+	conn := Dial(net, fs, host, 443)?
 	defer conn.Close()
 
 	var req [1024]byte
-	rn := formatTo(req[:], "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nUser-Agent: finc-tls/0.1\r\n\r\n", path, host)
+	rn := formatTo(req[:], "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nUser-Agent: finc-tls/0.2\r\n\r\n", path, host)
 	_ = conn.Write(req[:rn])?
 
 	total := usize(0)
