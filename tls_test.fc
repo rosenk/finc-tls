@@ -1,0 +1,17 @@
+package tls
+
+import "std/testing"
+
+driver func TestOpenSSLInit(t *testing.T) {
+	m := TLSClientMethod()
+	t.Assert(m != 0, "TLS_client_method should return non-null")
+	ctx := SSLCtxNew(m)
+	t.Assert(ctx != 0, "SSL_CTX_new should succeed")
+	ok := SSLCtxSetDefaultVerifyPaths(ctx)
+	t.Assert(ok == 1, "SSL_CTX_set_default_verify_paths should succeed")
+	SSLCtxFree(ctx)
+}
+
+func TestHtons(t *testing.T) {
+	t.AssertEqUint(u64(htons(443)), 0xbb01, "htons(443) == 0xbb01")
+}
